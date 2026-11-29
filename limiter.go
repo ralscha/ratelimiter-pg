@@ -135,6 +135,32 @@ func (r *RateLimiter) DeleteBucket(ctx context.Context, key string) (bool, error
 	return result.RowsAffected() > 0, nil
 }
 
+// RetryAfterSeconds rounds a positive retry delay up to a whole HTTP Retry-After second.
+func (d Decision) RetryAfterSeconds() int64 {
+	if d.RetryAfter <= 0 {
+		return 0
+	}
+	return int64((d.RetryAfter-1)/time.Second) + 1
+}
+
+const staleBucketPredicate = "updated_at < statement_timestamp() - ($1 * INTERVAL '1 microsecond')"
+
+// CountStaleBuckets counts rows eligible for DeleteStaleBuckets at query time.
+func (r *RateLimiter) CountStaleBuckets(ctx context.Context, ttl time.Duration) (int64, error) {
+	if ttl <= 0 {
+		return 0, ErrInvalidTTL
+	}
+	if err := r.validate(); err != nil {
+		return 0, err
+	}
+	var count int64
+	query := "SELECT count(*) FROM " + r.schemaQualifiedIdentifier("rate_limit_buckets") + " WHERE " + staleBucketPredicate
+	if err := r.DB.QueryRow(ctx, query, durationToCeilMicroseconds(ttl)).Scan(&count); err != nil {
+		return 0, fmt.Errorf("count stale buckets: %w", err)
+	}
+	return count, nil
+}
+
 // DeleteStaleBuckets removes bucket rows untouched for longer than ttl.
 func (r *RateLimiter) DeleteStaleBuckets(ctx context.Context, ttl time.Duration) (int64, error) {
 	if ttl <= 0 {
@@ -143,10 +169,7 @@ func (r *RateLimiter) DeleteStaleBuckets(ctx context.Context, ttl time.Duration)
 	if err := r.validate(); err != nil {
 		return 0, err
 	}
-	result, err := r.DB.Exec(ctx, fmt.Sprintf(`
-DELETE FROM %s
-WHERE updated_at < statement_timestamp() - ($1 * INTERVAL '1 microsecond')
-`, r.schemaQualifiedIdentifier("rate_limit_buckets")), durationToCeilMicroseconds(ttl))
+	result, err := r.DB.Exec(ctx, "DELETE FROM "+r.schemaQualifiedIdentifier("rate_limit_buckets")+" WHERE "+staleBucketPredicate, durationToCeilMicroseconds(ttl))
 	if err != nil {
 		return 0, fmt.Errorf("cleanup stale buckets: %w", err)
 	}

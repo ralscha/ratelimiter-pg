@@ -3,7 +3,6 @@ package main
 import (
 	"encoding/json"
 	"log"
-	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -53,8 +52,8 @@ func (h *loginHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if !decision.Allowed {
-		retrySeconds := max(int(math.Ceil(decision.RetryAfter.Seconds())), 1)
-		w.Header().Set("Retry-After", strconv.Itoa(retrySeconds))
+		retrySeconds := max(decision.RetryAfterSeconds(), 1)
+		w.Header().Set("Retry-After", strconv.FormatInt(retrySeconds, 10))
 		h.writeJSON(w, http.StatusTooManyRequests, loginResponse{OK: false, Message: "too many login attempts"})
 		return
 	}

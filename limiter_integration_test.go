@@ -537,6 +537,10 @@ VALUES
 		t.Fatalf("seed buckets: %v", err)
 	}
 
+	before, err := limiter.CountStaleBuckets(ctx, time.Hour)
+	if err != nil || before != 1 {
+		t.Fatalf("count before cleanup = %d, %v", before, err)
+	}
 	removed, err := limiter.DeleteStaleBuckets(ctx, time.Hour)
 	if err != nil {
 		t.Fatalf("delete stale buckets: %v", err)
